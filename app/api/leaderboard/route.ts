@@ -143,6 +143,19 @@ async function fetchHolderAddresses(): Promise<{
   holders: { address: string; ensName: string | null }[];
   source: string;
 }> {
+  // 优先使用 Basescan 导出的完整持币名单（已按余额降序，含 ENS 名）。
+  // 余额仍由 RPC 实时查询，快照仅用于提供候选地址与域名。
+  try {
+    const file = path.join(process.cwd(), 'public', 'tokenHolders.json');
+    const raw = await readFile(file, 'utf8');
+    const list = JSON.parse(raw) as { address: string; ensName: string | null }[];
+    const holders = list
+      .filter((h) => /^0x[a-fA-F0-9]{40}$/.test(h.address))
+      .slice(0, MAX_HOLDERS * 2) // 放宽候选池，RPC 实时排序后仍取前 MAX_HOLDERS
+      .map((h) => ({ address: h.address, ensName: h.ensName }));
+    if (holders.length > 0) return { holders, source: 'basescan-export' };
+  } catch { /* fall through to other sources */ }
+
   try {
     const holders: { address: string; ensName: string | null }[] = [];
     let url: string | null = `${BLOCKSCOUT_API}/tokens/${CONTRACT_ADDRESS}/holders`;
@@ -216,10 +229,11 @@ async function buildPayload(): Promise<Record<string, unknown> | null> {
 
     const withBalances = await fetchRealBalances(holders);
     withBalances.sort((a, b) => b.balance - a.balance);
+    const topHolders = withBalances.slice(0, MAX_HOLDERS);
 
-    const miningInfo = await mapWithLimit(withBalances, 16, (h) => getMiningInfo(h.address));
+    const miningInfo = await mapWithLimit(topHolders, 16, (h) => getMiningInfo(h.address));
 
-    const leaderboard = withBalances.map((item, index) => ({
+    const leaderboard = topHolders.map((item, index) => ({
       rank: index + 1,
       wallet: item.address,
       balance: item.balance,
