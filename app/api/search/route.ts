@@ -13,7 +13,7 @@ const rpcClient = createPublicClient({
   transport: http('https://base-rpc.publicnode.com', { timeout: 10000 }),
 });
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'https://lite-agent.netrumlabs.dev';
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || 'https://lite-agent.netrumbuild.dev';
 
 interface MiningLiveInfo {
   minedTokens: string;
@@ -92,46 +92,34 @@ export async function GET(request: NextRequest) {
     let nodeStatus = '';
     let isOnline = false;
 
-    const activeNodes = await fetch('https://node-agent.netrumlabs.dev/lite/nodes/active', {
-      headers: {
-        'Accept': 'application/json',
-        'User-Agent': 'NetrumDashboard/1.0',
-      },
-    }).then((r) => (r.ok ? r.json() as Promise<Array<{ nodeId?: string; id?: string; wallet?: string; address?: string }>> : Promise.resolve([])))
-      .catch(() => [] as Array<{ nodeId?: string; id?: string; wallet?: string; address?: string }>);
-
     if (isWallet) {
       wallet = query;
       nodeId = '';
 
-      const found = activeNodes.find(
-        (n) => (n.wallet || n.address || '').toLowerCase() === wallet.toLowerCase()
-      );
-      if (found) {
-        nodeId = found.nodeId || found.id || '';
-        isOnline = true;
-      }
-
-      if (!nodeId) {
-        try {
-          const ensName = await lookupEnsReverse(wallet);
-          if (ensName) {
-            const candidateId = `netrum.lite.${ensName}`;
-            const checkRes = await fetch(`${API_BASE}/user/task/node-stats/${encodeURIComponent(candidateId)}`, {
-              headers: {
-                'Accept': 'application/json',
-                'User-Agent': 'NetrumDashboard/1.0',
-              },
-            });
-            if (checkRes.ok) {
-              const checkData = await checkRes.json() as NodeStatsResponse;
-              if (checkData.success && checkData.stats?.wallet) {
-                nodeId = candidateId;
-              }
+      try {
+        const ensName = await lookupEnsReverse(wallet);
+        if (ensName) {
+          const candidateId = `netrum.lite.${ensName}`;
+          const checkRes = await fetch(`${API_BASE}/user/task/node-stats/${encodeURIComponent(candidateId)}`, {
+            headers: {
+              'Accept': 'application/json',
+              'User-Agent': 'NetrumDashboard/1.0',
+            },
+          });
+          if (checkRes.ok) {
+            const checkData = await checkRes.json() as NodeStatsResponse;
+            if (
+              checkData.success &&
+              checkData.stats?.wallet &&
+              checkData.stats.wallet.toLowerCase() === wallet.toLowerCase()
+            ) {
+              nodeId = checkData.nodeId || candidateId;
+              nodeStatus = checkData.stats.nodeStatus || '';
+              isOnline = /active/i.test(nodeStatus);
             }
           }
-        } catch { /* ENS lookup optional */ }
-      }
+        }
+      } catch { /* ENS lookup optional */ }
     } else {
       const candidates = query.startsWith('netrum.lite.')
         ? [query]
@@ -157,11 +145,7 @@ export async function GET(request: NextRequest) {
       wallet = nodeStats.stats.wallet;
       nodeId = nodeStats.nodeId || resolvedId;
       nodeStatus = nodeStats.stats.nodeStatus || '';
-
-      const foundInActive = activeNodes.find(
-        (n) => (n.wallet || n.address || '').toLowerCase() === wallet.toLowerCase()
-      );
-      isOnline = !!foundInActive || nodeStatus.toLowerCase().includes('active');
+      isOnline = /active/i.test(nodeStatus);
     }
 
     let miningData: MiningDebugResponse | null = null;

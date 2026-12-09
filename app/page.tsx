@@ -1,7 +1,6 @@
 export const dynamic = 'force-dynamic';
 
 import NodeSearch from '../src/components/NodeSearch';
-import MiningStats from '../src/components/MiningStats';
 import MiningLeaderboard from '../src/components/MiningLeaderboard';
 import HeaderStats from '../src/components/HeaderStats';
 
@@ -31,8 +30,7 @@ export default function HomePage() {
 
       <main className="relative max-w-5xl mx-auto px-4 py-8 space-y-6">
         <NodeSearch />
-        <MiningStats />
-        <MiningLeaderboard />
+          <MiningLeaderboard />
       </main>
 
       <footer className="relative py-6 text-center">

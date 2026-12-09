@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { createPublicClient, http, parseAbi } from 'viem';
 import { base } from 'viem/chains';
 
@@ -36,28 +38,52 @@ interface BlockscoutResponse {
   } | null;
 }
 
-async function fetchHolderAddresses(): Promise<{ address: string; ensName: string | null }[]> {
-  const holders: { address: string; ensName: string | null }[] = [];
-  let url: string | null = `${BLOCKSCOUT_API}/tokens/${CONTRACT_ADDRESS}/holders`;
+async function loadMappedHolders(): Promise<{ address: string; ensName: string | null }[]> {
+  const file = path.join(process.cwd(), 'public', 'addressMappings.json');
+  const raw = await readFile(file, 'utf8');
+  const mapping = JSON.parse(raw) as Record<string, string>;
+  return Object.entries(mapping)
+    .filter(([address]) => /^0x[a-fA-F0-9]{40}$/.test(address))
+    .map(([address, name]) => ({
+      address,
+      ensName: name.endsWith('.eth') ? name : null,
+    }));
+}
 
-  while (url && holders.length < MAX_HOLDERS) {
-    const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
-    if (!res.ok) throw new Error(`Blockscout HTTP ${res.status}`);
-    const data = (await res.json()) as BlockscoutResponse;
-    for (const item of data.items) {
-      holders.push({
-        address: item.address.hash,
-        ensName: item.address.ens_domain_name,
-      });
+async function fetchHolderAddresses(): Promise<{
+  holders: { address: string; ensName: string | null }[];
+  source: string;
+}> {
+  try {
+    const holders: { address: string; ensName: string | null }[] = [];
+    let url: string | null = `${BLOCKSCOUT_API}/tokens/${CONTRACT_ADDRESS}/holders`;
+
+    while (url && holders.length < MAX_HOLDERS) {
+      const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+      if (!res.ok) throw new Error(`Blockscout HTTP ${res.status}`);
+      const data = (await res.json()) as BlockscoutResponse;
+      for (const item of data.items) {
+        holders.push({
+          address: item.address.hash,
+          ensName: item.address.ens_domain_name,
+        });
+      }
+      if (data.next_page_params && holders.length < MAX_HOLDERS) {
+        const { value, address_hash } = data.next_page_params;
+        url = `${BLOCKSCOUT_API}/tokens/${CONTRACT_ADDRESS}/holders?value=${value}&address_hash=${address_hash}`;
+      } else {
+        url = null;
+      }
     }
-    if (data.next_page_params && holders.length < MAX_HOLDERS) {
-      const { value, address_hash } = data.next_page_params;
-      url = `${BLOCKSCOUT_API}/tokens/${CONTRACT_ADDRESS}/holders?value=${value}&address_hash=${address_hash}`;
-    } else {
-      url = null;
+    if (holders.length > 0) {
+      return { holders: holders.slice(0, MAX_HOLDERS), source: 'blockscout' };
     }
-  }
-  return holders.slice(0, MAX_HOLDERS);
+  } catch { /* Blockscout blocked or unavailable — use local mappings */ }
+
+  return {
+    holders: (await loadMappedHolders()).slice(0, MAX_HOLDERS),
+    source: 'address-mappings',
+  };
 }
 
 async function fetchRealBalances(
@@ -83,9 +109,9 @@ async function fetchRealBalances(
 
 export async function GET() {
   try {
-    const holders = await fetchHolderAddresses();
+    const { holders, source } = await fetchHolderAddresses();
     if (holders.length === 0) {
-      return NextResponse.json({ success: true, leaderboard: [], totalHolders: 0 });
+      return NextResponse.json({ success: true, leaderboard: [], totalHolders: 0, source });
     }
 
     const withBalances = await fetchRealBalances(holders);
@@ -114,7 +140,7 @@ export async function GET() {
       leaderboard,
       totalHolders: leaderboard.length,
       totalSupply,
-      source: 'realtime',
+      source,
     });
   } catch {
     return NextResponse.json({
