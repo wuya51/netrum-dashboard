@@ -69,16 +69,24 @@ async function getJson<T>(url: string, timeout = 8000): Promise<T | null> {
   }
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function getMiningInfo(wallet: string): Promise<MiningInfo> {
-  const data = await getJson<{
-    status?: string;
-    data?: { minedTokens?: number };
-  }>(`${AGENT_API}/user/mining/logs/status/${wallet}`);
-  if (!data) return { minedNPT: null, miningStatus: null };
-  return {
-    minedNPT: typeof data.data?.minedTokens === 'number' ? data.data.minedTokens : null,
-    miningStatus: data.status ?? null,
-  };
+  const url = `${AGENT_API}/user/mining/logs/status/${wallet}`;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt > 0) await sleep(300); // 重试前短暂退避，避免撞上同一次瞬时抖动
+    const data = await getJson<{
+      status?: string;
+      data?: { minedTokens?: number };
+    }>(url);
+    const minedNPT = typeof data?.data?.minedTokens === 'number' ? data.data.minedTokens : null;
+    const miningStatus = data?.status ?? null;
+    // 网络失败或返回空数据都视为失败，重试 1 次
+    if (data && (minedNPT !== null || miningStatus !== null)) {
+      return { minedNPT, miningStatus };
+    }
+  }
+  return { minedNPT: null, miningStatus: null };
 }
 
 async function mapWithLimit<T, R>(
