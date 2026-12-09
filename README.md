@@ -5,10 +5,12 @@ A dashboard for monitoring Netrum NPT mining nodes — check mining speed, view 
 ## Features
 
 - **Node Search** — Search by Node ID (e.g. `netrum.lite.name.base.eth`) or wallet address (`0x...`) to view real-time mining status and token balance
-- **NPT Leaderboard** — Real-time on-chain NPT holder rankings via Base RPC Multicall (no stale third-party cache)
+- **NPT Leaderboard** — Real-time on-chain NPT holder rankings via Base RPC Multicall (no stale third-party cache), with per-row mined amount and online status
+- **Network Overview** — Global stats above the leaderboard: active/total nodes, active/total miners, NPT supply (minted / 250M cap + progress), node version and agent version
 - **Click to Search** — Click any wallet address in the leaderboard to instantly view its mining details
 - **Auto Resolution** — Short names like `name.base.eth` auto-resolve to `netrum.lite.name.base.eth`
 - **ENS Reverse Lookup** — Resolve wallet addresses via ENS CCIP-Read
+- **Auto Refresh** — Leaderboard refreshes every 30 minutes with a live countdown; manual refresh resets the timer
 
 ## Tech Stack
 
@@ -52,6 +54,18 @@ netrum-agent         # start agent
 
 The node package version and download are managed by `https://lite-node.netrumlabs.live/config.json`.
 
+## Data Sources
+
+| Data | Source |
+|------|--------|
+| Node mining status, mined amount, active nodes/miners | `https://lite-agent.netrumbuild.dev` (Lite Agent API) |
+| Node version (`v4.0.1`) | `https://lite-node.netrumlabs.live/config.json` |
+| Agent version (`1.0.0`) | `https://lite-agent.netrumbuild.dev/agent/health` |
+| NPT balances, minted supply, holders | Base chain RPC (`https://base-rpc.publicnode.com`) via Viem Multicall |
+| NPT total supply cap (250M) | Constant in the project — the token contract has no `cap()`/`maxSupply()` method |
+
+All calls are proxied through Next.js API Routes to avoid CORS and hide upstream details.
+
 ## Deploy to Vercel
 
 1. Push this repo to GitHub
@@ -70,7 +84,7 @@ The node package version and download are managed by `https://lite-node.netrumla
 All external API calls go through Next.js API Routes (proxy) to avoid CORS issues:
 
 - `GET /api/search?q=<nodeId or wallet>` — Search node mining status + real-time token balance
-- `GET /api/leaderboard` — Real-time on-chain NPT holder leaderboard (RPC Multicall)
+- `GET /api/leaderboard` — Real-time on-chain NPT holder leaderboard (RPC Multicall), each row includes `minedNPT` and `miningStatus`; response also includes `stats` (network overview), `totalSupply` and `totalSupplyCap`. Results are cached briefly (50s) to dedupe concurrent requests.
 
 ## License
 
