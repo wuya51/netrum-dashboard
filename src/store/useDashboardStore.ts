@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { NetrumAPI, MiningResult, LeaderboardEntry } from '../api/netrumApi';
+import { NetrumAPI, MiningResult, LeaderboardEntry, NetworkStats } from '../api/netrumApi';
 import { saveAddressMapping, getNodeIdByAddress } from '../utils/addressMapping';
 
 interface DashboardState {
@@ -7,6 +7,8 @@ interface DashboardState {
   searchQuery: string;
   leaderboard: LeaderboardEntry[];
   totalSupply: number;
+  totalSupplyCap: number;
+  networkStats: NetworkStats | null;
   loading: boolean;
   loadingLeaderboard: boolean;
   error: string | null;
@@ -23,6 +25,8 @@ export const useDashboardStore = create<DashboardState>((set) => ({
   searchQuery: '',
   leaderboard: [],
   totalSupply: 0,
+  totalSupplyCap: 0,
+  networkStats: null,
   loading: false,
   loadingLeaderboard: false,
   error: null,
@@ -36,16 +40,8 @@ export const useDashboardStore = create<DashboardState>((set) => ({
     const trimmed = query.trim();
     set({ loading: true, error: null, result: null, searchQuery: trimmed });
 
-    let searchQuery = trimmed;
-    if (trimmed.startsWith('0x')) {
-      const cachedNodeId = getNodeIdByAddress(trimmed);
-      if (cachedNodeId) {
-        searchQuery = cachedNodeId;
-      }
-    }
-
     try {
-      const data = await NetrumAPI.search(searchQuery);
+      const data = await NetrumAPI.search(trimmed);
       if (data.success) {
         if (data.wallet && data.nodeId && !getNodeIdByAddress(data.wallet)) {
           saveAddressMapping(data.wallet, data.nodeId);
@@ -69,7 +65,13 @@ export const useDashboardStore = create<DashboardState>((set) => ({
             saveAddressMapping(entry.wallet, entry.ensName);
           }
         }
-        set({ leaderboard: data.leaderboard, totalSupply: data.totalSupply || 0, loadingLeaderboard: false });
+        set({
+          leaderboard: data.leaderboard,
+          totalSupply: data.totalSupply || 0,
+          totalSupplyCap: data.totalSupplyCap || 0,
+          networkStats: data.stats ?? null,
+          loadingLeaderboard: false,
+        });
       } else {
         set({ leaderboardError: data.message || 'Failed to load leaderboard', loadingLeaderboard: false });
       }

@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
 import { createPublicClient, http, parseAbi } from 'viem';
 import { base } from 'viem/chains';
 import { lookupEnsReverse } from '../../../src/utils/ensLookup';
@@ -77,6 +79,17 @@ function parsePercent(percentComplete: string): number {
   }
 }
 
+async function loadMappedNodeId(wallet: string): Promise<string | null> {
+  try {
+    const file = path.join(process.cwd(), 'public', 'addressMappings.json');
+    const raw = await readFile(file, 'utf8');
+    const mapping = JSON.parse(raw) as Record<string, string>;
+    return mapping[wallet.toLowerCase()] || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(request: NextRequest) {
   const q = request.nextUrl.searchParams.get('q');
   if (!q || !q.trim()) {
@@ -84,9 +97,16 @@ export async function GET(request: NextRequest) {
   }
 
   const query = q.trim();
+  const isWallet = query.startsWith('0x');
+
+  if (isWallet && !/^0x[a-fA-F0-9]{40}$/.test(query)) {
+    return NextResponse.json({
+      success: false,
+      message: `Wallet address is incomplete: ${query.length} chars received, 42 expected (0x + 40 hex).`,
+    }, { status: 400 });
+  }
 
   try {
-    const isWallet = query.startsWith('0x');
     let wallet: string;
     let nodeId: string;
     let nodeStatus = '';
@@ -120,6 +140,25 @@ export async function GET(request: NextRequest) {
           }
         }
       } catch { /* ENS lookup optional */ }
+
+      if (!nodeId) {
+        const mapped = await loadMappedNodeId(wallet);
+        if (mapped) {
+          const candidateId = mapped.startsWith('netrum.lite.') ? mapped : `netrum.lite.${mapped}`;
+          try {
+            const checkData = await fetchAPI<NodeStatsResponse>(`/user/task/node-stats/${encodeURIComponent(candidateId)}`);
+            if (
+              checkData.success &&
+              checkData.stats?.wallet &&
+              checkData.stats.wallet.toLowerCase() === wallet.toLowerCase()
+            ) {
+              nodeId = checkData.nodeId || candidateId;
+              nodeStatus = checkData.stats.nodeStatus || '';
+              isOnline = /active/i.test(nodeStatus);
+            }
+          } catch { /* mapped node optional */ }
+        }
+      }
     } else {
       const candidates = query.startsWith('netrum.lite.')
         ? [query]

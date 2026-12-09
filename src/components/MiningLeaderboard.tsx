@@ -1,13 +1,21 @@
 'use client';
 
-import { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
 import { useDashboardStore } from '../store/useDashboardStore';
 import { getNodeIdByAddress } from '../utils/addressMapping';
+
+const REFRESH_INTERVAL = 30 * 60; // 30 分钟（秒）
 
 function formatBalance(npt: number): string {
   if (npt >= 1_000_000) return (npt / 1_000_000).toFixed(2) + 'M NPT';
   if (npt >= 1_000) return (npt / 1_000).toFixed(2) + 'K NPT';
   return npt.toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' NPT';
+}
+
+function formatMined(npt: number | null | undefined): string {
+  if (npt === null || npt === undefined) return '—';
+  if (npt >= 1_000) return (npt / 1_000).toFixed(2) + 'K';
+  return npt.toLocaleString(undefined, { maximumFractionDigits: 2 });
 }
 
 function shortenAddress(addr: string): string {
@@ -43,21 +51,31 @@ function getRankIcon(rank: number): string {
 }
 
 export default function MiningLeaderboard() {
-  const { leaderboard, loadingLeaderboard, leaderboardError, loadLeaderboard, search, setSearchQuery } = useDashboardStore();
+  const { leaderboard, loadingLeaderboard, leaderboardError, loadLeaderboard, search, setSearchQuery, totalSupply, totalSupplyCap, networkStats } = useDashboardStore();
   const hasLoadedRef = useRef(false);
+  const nextRefreshAtRef = useRef(Date.now() + REFRESH_INTERVAL * 1000);
+  const [secondsLeft, setSecondsLeft] = useState(REFRESH_INTERVAL);
 
   const refresh = useCallback(() => {
+    nextRefreshAtRef.current = Date.now() + REFRESH_INTERVAL * 1000;
+    setSecondsLeft(REFRESH_INTERVAL);
     loadLeaderboard();
   }, [loadLeaderboard]);
 
   useEffect(() => {
     if (!hasLoadedRef.current) {
       hasLoadedRef.current = true;
-      refresh();
+      loadLeaderboard();
     }
-    const t = setInterval(refresh, 60000);
-    return () => clearInterval(t);
+    const tick = setInterval(() => {
+      const left = Math.max(0, Math.ceil((nextRefreshAtRef.current - Date.now()) / 1000));
+      setSecondsLeft(left);
+      if (left === 0) refresh();
+    }, 1000);
+    return () => clearInterval(tick);
   }, [refresh]);
+
+  const countdown = `${String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:${String(secondsLeft % 60).padStart(2, '0')}`;
 
   const handleAddressClick = (entry: { wallet: string }) => {
     setSearchQuery(entry.wallet);
@@ -104,6 +122,37 @@ export default function MiningLeaderboard() {
         </button>
       </div>
 
+      {networkStats && (
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-px bg-slate-700/40 border-b border-slate-700/60">
+          <div className="bg-slate-800/60 px-4 py-3">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-medium">Active Nodes</div>
+            <div className="text-sm font-bold mt-1 text-emerald-300">{networkStats.activeNodes.toLocaleString()} / {networkStats.totalNodes.toLocaleString()}</div>
+          </div>
+          <div className="bg-slate-800/60 px-4 py-3">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-medium">Active Miners</div>
+            <div className="text-sm font-bold mt-1 text-sky-300">{networkStats.activeMiners.toLocaleString()} / {networkStats.totalMiners.toLocaleString()}</div>
+          </div>
+          <div className="bg-slate-800/60 px-4 py-3">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-medium">NPT Supply</div>
+            <div className="text-sm font-bold mt-1 text-amber-300">{formatBalance(totalSupply)} <span className="text-slate-500 font-normal">/ {formatBalance(totalSupplyCap)}</span></div>
+            <div className="h-1 rounded-full bg-slate-700/70 mt-1.5 overflow-hidden">
+              <div
+                className="h-full rounded-full bg-gradient-to-r from-amber-400 to-emerald-400"
+                style={{ width: `${totalSupplyCap > 0 ? Math.min(100, (totalSupply / totalSupplyCap) * 100) : 0}%` }}
+              />
+            </div>
+          </div>
+          <div className="bg-slate-800/60 px-4 py-3">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-medium">Node Version</div>
+            <div className="text-sm font-bold mt-1 text-violet-300">{networkStats.tokenVersion ? `Lite v${networkStats.tokenVersion}` : '—'}</div>
+          </div>
+          <div className="bg-slate-800/60 px-4 py-3">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500 font-medium">Agent Version</div>
+            <div className="text-sm font-bold mt-1 text-slate-200">{networkStats.agentVersion || '—'}</div>
+          </div>
+        </div>
+      )}
+
       {loadingLeaderboard && leaderboard.length === 0 ? (
         <div className="text-center py-16">
           <div className="w-10 h-10 border-2 border-indigo-500/40 border-t-indigo-400 rounded-full animate-spin mx-auto mb-4" />
@@ -130,6 +179,7 @@ export default function MiningLeaderboard() {
               <tr className="border-b border-slate-700/40">
                 <th className="px-5 py-3.5 text-[10px] font-medium text-slate-500 uppercase tracking-wider text-left w-16">Rank</th>
                 <th className="px-5 py-3.5 text-[10px] font-medium text-slate-500 uppercase tracking-wider text-left">Holder</th>
+                <th className="px-5 py-3.5 text-[10px] font-medium text-slate-500 uppercase tracking-wider text-right">Mined</th>
                 <th className="px-5 py-3.5 text-[10px] font-medium text-slate-500 uppercase tracking-wider text-right">NPT Balance</th>
               </tr>
             </thead>
@@ -152,15 +202,24 @@ export default function MiningLeaderboard() {
                         onClick={() => handleAddressClick(entry)}
                         className="text-left hover:opacity-80 transition-opacity"
                       >
-                        <div className="text-sm text-slate-200 font-medium group-hover:text-indigo-300 transition-colors">
-                          {display.isAddress ? (
-                            <>
-                              <span className="hidden md:inline">{display.primary}</span>
-                              <span className="md:hidden">{display.shortAddress}</span>
-                            </>
-                          ) : (
-                            display.primary
-                          )}
+                        <div className="flex items-center gap-2">
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            entry.miningStatus?.toUpperCase() === 'ACTIVE'
+                              ? 'bg-emerald-400'
+                              : entry.miningStatus
+                                ? 'bg-amber-400'
+                                : 'bg-slate-600'
+                          }`} title={entry.miningStatus ?? 'Unknown'} />
+                          <span className="text-sm text-slate-200 font-medium group-hover:text-indigo-300 transition-colors">
+                            {display.isAddress ? (
+                              <>
+                                <span className="hidden md:inline">{display.primary}</span>
+                                <span className="md:hidden">{display.shortAddress}</span>
+                              </>
+                            ) : (
+                              display.primary
+                            )}
+                          </span>
                         </div>
                         {display.secondary && (
                           <div className="text-[11px] text-slate-500 font-mono mt-0.5">
@@ -171,6 +230,11 @@ export default function MiningLeaderboard() {
                       </button>
                     </td>
                     <td className="px-5 py-3.5 text-right">
+                      <span className="text-sm font-medium text-slate-300" title={entry.minedNPT != null ? `${entry.minedNPT} NPT` : ''}>
+                        {formatMined(entry.minedNPT)}
+                      </span>
+                    </td>
+                    <td className="px-5 py-3.5 text-right whitespace-nowrap">
                       <span className="text-sm font-bold bg-gradient-to-r from-emerald-300 to-teal-300 bg-clip-text text-transparent">
                         {formatBalance(entry.balance)}
                       </span>
@@ -186,7 +250,9 @@ export default function MiningLeaderboard() {
       <div className="px-5 py-3 border-t border-slate-700/40 flex items-center justify-between text-[10px] text-slate-600">
         <span>Top {leaderboard.length} holders</span>
         {leaderboard.length > 0 && (
-          <span>Auto-refreshes every 60s</span>
+          <span className="flex items-center gap-1.5">
+            Next update in <span className="font-mono text-slate-400 tabular-nums">{countdown}</span>
+          </span>
         )}
       </div>
     </div>

@@ -20,6 +20,17 @@ export interface LeaderboardEntry {
   wallet: string;
   balance: number;
   ensName: string | null;
+  minedNPT?: number | null;
+  miningStatus?: string | null;
+}
+
+export interface NetworkStats {
+  totalNodes: number;
+  activeNodes: number;
+  totalMiners: number;
+  activeMiners: number;
+  tokenVersion: string;
+  agentVersion: string;
 }
 
 export interface LeaderboardResponse {
@@ -28,6 +39,9 @@ export interface LeaderboardResponse {
   leaderboard: LeaderboardEntry[];
   totalHolders?: number;
   totalSupply?: number;
+  totalSupplyCap?: number;
+  source?: string;
+  stats?: NetworkStats;
 }
 
 export const NetrumAPI = {
